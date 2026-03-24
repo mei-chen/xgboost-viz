@@ -1,0 +1,2070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>XGBoost — Watch the Machine Think</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&display=swap" rel="stylesheet">
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.163.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.163.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #0a0a1a;
+  --cyan: #00fff5;
+  --magenta: #ff006e;
+  --green: #39ff14;
+  --orange: #ff9e00;
+  --panel-bg: rgba(10, 10, 30, 0.85);
+  --panel-border: rgba(0, 255, 245, 0.15);
+  --text: #d0e0f0;
+  --text-dim: #5a7a9a;
+  --mono: 'JetBrains Mono', 'SF Mono', monospace;
+}
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+#three-canvas {
+  position: fixed;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  z-index: 0;
+}
+
+/* Title overlay */
+#title-overlay {
+  position: fixed;
+  top: 16px; left: 0; right: 0;
+  text-align: center;
+  z-index: 10;
+  pointer-events: none;
+}
+#title-overlay h1 {
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  background: linear-gradient(90deg, var(--cyan), var(--magenta));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: 0 0 40px rgba(0,255,245,0.3);
+}
+#title-overlay .subtitle {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  letter-spacing: 2px;
+  margin-top: 2px;
+}
+
+/* Scene indicator */
+#scene-indicator {
+  position: fixed;
+  top: 70px; left: 0; right: 0;
+  text-align: center;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+#scene-indicator.visible { opacity: 1; }
+#scene-indicator .scene-title {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--cyan);
+  text-shadow: 0 0 20px rgba(0,255,245,0.5);
+}
+#scene-indicator .scene-desc {
+  font-size: 0.65rem;
+  color: var(--text-dim);
+  margin-top: 4px;
+}
+
+/* HUD */
+#hud {
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  z-index: 20;
+  background: var(--panel-bg);
+  border-top: 1px solid var(--panel-border);
+  backdrop-filter: blur(20px);
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.hud-section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-btn {
+  background: transparent;
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
+  padding: 6px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 1px;
+  transition: all 0.2s ease;
+  text-transform: uppercase;
+}
+.hud-btn:hover {
+  background: rgba(0, 255, 245, 0.1);
+  box-shadow: 0 0 15px rgba(0, 255, 245, 0.2);
+}
+.hud-btn.active {
+  background: var(--magenta);
+  border-color: var(--magenta);
+  color: #fff;
+  box-shadow: 0 0 15px rgba(255, 0, 110, 0.3);
+}
+.hud-btn.reset { border-color: var(--magenta); color: var(--magenta); }
+.hud-btn.reset:hover { background: rgba(255, 0, 110, 0.1); }
+
+.hud-label {
+  font-size: 0.62rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.hud-value {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--cyan);
+  min-width: 40px;
+  text-align: right;
+}
+
+.hud-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 80px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(0, 255, 245, 0.15);
+  outline: none;
+  cursor: pointer;
+}
+.hud-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 10px var(--cyan);
+  cursor: pointer;
+}
+
+.hud-divider {
+  width: 1px;
+  height: 30px;
+  background: var(--panel-border);
+}
+
+.round-badge {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--orange);
+  text-shadow: 0 0 10px rgba(255, 158, 0, 0.4);
+}
+
+/* Loss sparkline */
+#loss-sparkline {
+  width: 120px;
+  height: 32px;
+}
+#loss-sparkline path, #test-sparkline path {
+  fill: none;
+  stroke-width: 1.5;
+}
+#loss-sparkline path {
+  stroke: var(--green);
+  filter: drop-shadow(0 0 4px rgba(57, 255, 20, 0.5));
+}
+#test-sparkline { width: 120px; height: 32px; }
+#test-sparkline path {
+  stroke: var(--orange);
+  filter: drop-shadow(0 0 4px rgba(255, 158, 0, 0.5));
+}
+
+.loss-value {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--green);
+  text-shadow: 0 0 8px rgba(57, 255, 20, 0.4);
+}
+
+/* Taylor Lens modal */
+#taylor-lens {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(10px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+#taylor-lens.visible { display: flex; opacity: 1; }
+#taylor-lens-inner {
+  width: 600px;
+  max-width: 90vw;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  padding: 24px;
+  position: relative;
+}
+#taylor-lens-inner h2 {
+  font-size: 0.9rem;
+  color: var(--orange);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+  text-shadow: 0 0 15px rgba(255,158,0,0.4);
+}
+#taylor-lens-inner .lens-subtitle {
+  font-size: 0.62rem;
+  color: var(--text-dim);
+  margin-bottom: 12px;
+}
+#taylor-chart {
+  width: 100%;
+  height: 280px;
+}
+#taylor-chart .axis line, #taylor-chart .axis path { stroke: rgba(255,255,255,0.1); }
+#taylor-chart .axis text { fill: var(--text-dim); font-size: 9px; font-family: var(--mono); }
+.lens-stats {
+  display: flex;
+  gap: 20px;
+  margin-top: 12px;
+  justify-content: center;
+}
+.lens-stat {
+  text-align: center;
+}
+.lens-stat .label {
+  font-size: 0.58rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+.lens-stat .val {
+  font-size: 1rem;
+  font-weight: 700;
+  margin-top: 2px;
+}
+.lens-stat .val.grad { color: var(--cyan); text-shadow: 0 0 10px rgba(0,255,245,0.4); }
+.lens-stat .val.hess { color: var(--magenta); text-shadow: 0 0 10px rgba(255,0,110,0.4); }
+.lens-stat .val.delta { color: var(--green); text-shadow: 0 0 10px rgba(57,255,20,0.4); }
+#taylor-close {
+  position: absolute;
+  top: 12px; right: 16px;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 1.2rem;
+  cursor: pointer;
+  font-family: var(--mono);
+}
+#taylor-close:hover { color: var(--cyan); }
+
+/* Info tooltip */
+#tooltip {
+  position: fixed;
+  z-index: 30;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 0.65rem;
+  color: var(--text);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+  backdrop-filter: blur(10px);
+  max-width: 200px;
+}
+#tooltip.visible { opacity: 1; }
+
+/* Keyboard hints */
+#key-hints {
+  position: fixed;
+  bottom: 70px; right: 16px;
+  z-index: 10;
+  font-size: 0.55rem;
+  color: var(--text-dim);
+  text-align: right;
+  line-height: 1.6;
+  opacity: 0.5;
+}
+kbd {
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-family: var(--mono);
+}
+
+/* Leaderboard */
+#leaderboard {
+  position: fixed;
+  top: 60px; right: 16px;
+  z-index: 25;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  backdrop-filter: blur(20px);
+  max-width: 300px;
+  min-width: 250px;
+  font-size: 0.62rem;
+  opacity: 0;
+  transform: translateX(20px);
+  transition: all 0.4s ease;
+  pointer-events: none;
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
+}
+#leaderboard.visible {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+#leaderboard h3 {
+  font-size: 0.72rem;
+  color: var(--green);
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  margin-bottom: 10px;
+  text-shadow: 0 0 10px rgba(57,255,20,0.3);
+}
+#leaderboard-empty {
+  color: var(--text-dim);
+  font-style: italic;
+  font-size: 0.6rem;
+}
+#leaderboard table {
+  width: 100%;
+  border-collapse: collapse;
+}
+#leaderboard th {
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-size: 0.55rem;
+  font-weight: 600;
+  padding: 4px 4px;
+  text-align: left;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+#leaderboard td {
+  padding: 5px 4px;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+  color: var(--text);
+}
+#leaderboard tr.gold td:first-child { color: #ffd700; text-shadow: 0 0 6px rgba(255,215,0,0.4); }
+#leaderboard tr.silver td:first-child { color: #c0c0c0; text-shadow: 0 0 6px rgba(192,192,192,0.3); }
+#leaderboard tr.bronze td:first-child { color: #cd7f32; text-shadow: 0 0 6px rgba(205,127,50,0.3); }
+#leaderboard td.loss-cell {
+  color: var(--green);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#leaderboard .lb-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+#leaderboard .lb-btn {
+  background: transparent;
+  border: 1px solid var(--panel-border);
+  color: var(--text-dim);
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  transition: all 0.2s;
+}
+#leaderboard .lb-btn:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+#lb-toggle {
+  position: fixed;
+  top: 60px; right: 16px;
+  z-index: 26;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  color: var(--green);
+  letter-spacing: 1px;
+  backdrop-filter: blur(10px);
+  transition: all 0.3s ease;
+}
+#lb-toggle.open {
+  top: 36px;
+}
+#lb-toggle:hover {
+  background: rgba(57, 255, 20, 0.1);
+  box-shadow: 0 0 12px rgba(57, 255, 20, 0.2);
+}
+@keyframes pulse-border {
+  0%, 100% { border-color: var(--cyan); box-shadow: 0 0 8px rgba(0,255,245,0.2); }
+  50% { border-color: var(--green); box-shadow: 0 0 12px rgba(57,255,20,0.3); }
+}
+
+/* Intro overlay */
+#intro-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  z-index: 100;
+  background: rgba(5, 5, 15, 0.96);
+  backdrop-filter: blur(20px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.8s ease;
+}
+#intro-overlay.hidden { opacity: 0; pointer-events: none; }
+#intro-inner {
+  max-width: 620px;
+  padding: 40px;
+  text-align: center;
+}
+#intro-inner h1 {
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: 3px;
+  background: linear-gradient(90deg, var(--cyan), var(--magenta));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 20px;
+}
+#intro-inner .intro-problem {
+  font-size: 0.78rem;
+  color: var(--text);
+  line-height: 1.8;
+  text-align: left;
+  margin-bottom: 24px;
+}
+#intro-inner .intro-problem b { color: var(--cyan); }
+#intro-inner .intro-problem em { color: var(--orange); font-style: normal; }
+.intro-legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  text-align: left;
+  margin-bottom: 28px;
+}
+.intro-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.68rem;
+  color: var(--text);
+}
+.intro-legend-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 8px currentColor;
+}
+#intro-start {
+  background: transparent;
+  border: 2px solid var(--cyan);
+  color: var(--cyan);
+  padding: 12px 36px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  transition: all 0.3s ease;
+}
+#intro-start:hover {
+  background: rgba(0, 255, 245, 0.15);
+  box-shadow: 0 0 25px rgba(0, 255, 245, 0.3);
+}
+
+/* Guide panel (toggleable) */
+#guide-panel {
+  position: fixed;
+  top: 60px; left: 16px;
+  z-index: 25;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  backdrop-filter: blur(20px);
+  max-width: 280px;
+  font-size: 0.62rem;
+  line-height: 1.7;
+  opacity: 0;
+  transform: translateX(-20px);
+  transition: all 0.4s ease;
+  pointer-events: none;
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
+}
+#guide-panel.visible {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+#guide-panel h3 {
+  font-size: 0.72rem;
+  color: var(--cyan);
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  margin-bottom: 10px;
+}
+#guide-panel .guide-section {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+}
+#guide-panel .guide-section:last-child { border-bottom: none; margin-bottom: 0; }
+#guide-panel .guide-label {
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+#guide-panel .guide-label.cyan { color: var(--cyan); }
+#guide-panel .guide-label.magenta { color: var(--magenta); }
+#guide-panel .guide-label.orange { color: var(--orange); }
+#guide-panel .guide-label.green { color: var(--green); }
+#guide-panel .guide-label.blue { color: #4488ff; }
+#guide-panel .guide-label.red { color: #ff4444; }
+#guide-panel p { color: var(--text-dim); margin: 0; }
+
+#guide-toggle {
+  position: fixed;
+  top: 60px; left: 16px;
+  z-index: 26;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  color: var(--cyan);
+  letter-spacing: 1px;
+  backdrop-filter: blur(10px);
+  transition: all 0.3s ease;
+}
+#guide-toggle:hover {
+  background: rgba(0, 255, 245, 0.1);
+  box-shadow: 0 0 12px rgba(0, 255, 245, 0.2);
+}
+#guide-toggle.shifted {
+  top: 60px;
+  left: 310px;
+}
+
+/* Edu-tooltip (richer than the point tooltip) */
+#edu-tooltip {
+  position: fixed;
+  z-index: 35;
+  background: rgba(10, 10, 30, 0.95);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 0.64rem;
+  color: var(--text);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+  backdrop-filter: blur(12px);
+  max-width: 260px;
+  line-height: 1.6;
+}
+#edu-tooltip.visible { opacity: 1; }
+#edu-tooltip .edu-title {
+  font-weight: 700;
+  color: var(--cyan);
+  margin-bottom: 4px;
+  font-size: 0.68rem;
+}
+
+/* Split search overlay */
+#split-info {
+  position: fixed;
+  top: 100px;
+  right: 20px;
+  z-index: 15;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 12px 16px;
+  font-size: 0.65rem;
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  pointer-events: none;
+  min-width: 180px;
+}
+#split-info.visible { opacity: 1; }
+#split-info .split-title {
+  color: var(--orange);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 6px;
+  font-size: 0.6rem;
+}
+#split-info .split-detail {
+  color: var(--text);
+  margin: 3px 0;
+}
+#split-info .split-gain {
+  color: var(--green);
+  font-weight: 700;
+  font-size: 0.8rem;
+  margin-top: 6px;
+  text-shadow: 0 0 8px rgba(57,255,20,0.4);
+}
+</style>
+</head>
+<body>
+
+<canvas id="three-canvas"></canvas>
+
+<!-- INTRO OVERLAY -->
+<div id="intro-overlay">
+  <div id="intro-inner">
+    <h1>XGBoost: Watch the Machine Think</h1>
+    <div class="intro-problem">
+      <b>The Problem:</b> We have 196 data points sampled from a wavy surface — imagine sensor readings from a terrain, where the height <em>z</em> depends on two coordinates <em>(x, y)</em>. The true relationship is <em>z = sin(x) + cos(y) + noise</em>. Our goal: <b>learn to predict z from (x, y)</b> — a regression task.<br><br>
+      <b>The Method:</b> XGBoost builds an ensemble of decision trees, one at a time. Each new tree focuses on <b>correcting the mistakes</b> of all previous trees. The secret sauce? It uses a <em>second-order Taylor expansion</em> of the loss function to figure out the optimal correction at each step — like using both the slope AND curvature of a hill to find the fastest path downhill.<br><br>
+      <b>What you'll see:</b> Step through the training process and watch the prediction surface morph to fit the data. Click any data point to inspect the Taylor expansion math happening under the hood.
+    </div>
+    <div class="intro-legend">
+      <div class="intro-legend-item">
+        <div class="intro-legend-swatch" style="background: #00fff5; color: #00fff5;"></div>
+        Cyan orbs = data points (true values)
+      </div>
+      <div class="intro-legend-item">
+        <div class="intro-legend-swatch" style="background: #ff006e; color: #ff006e;"></div>
+        Magenta surface = model's predictions
+      </div>
+      <div class="intro-legend-item">
+        <div class="intro-legend-swatch" style="background: #4488ff; color: #4488ff;"></div>
+        Blue beams = under-predicted (need to go up)
+      </div>
+      <div class="intro-legend-item">
+        <div class="intro-legend-swatch" style="background: #ff4444; color: #ff4444;"></div>
+        Red beams = over-predicted (need to go down)
+      </div>
+      <div class="intro-legend-item">
+        <div class="intro-legend-swatch" style="background: #ff9e00; color: #ff9e00;"></div>
+        Orange plane = tree split boundary
+      </div>
+      <div class="intro-legend-item">
+        <div class="intro-legend-swatch" style="background: #39ff14; color: #39ff14;"></div>
+        Green = improvement / optimal step
+      </div>
+    </div>
+    <button id="intro-start">Begin</button>
+  </div>
+</div>
+
+<!-- GUIDE TOGGLE -->
+<button id="guide-toggle">? Guide</button>
+
+<!-- GUIDE PANEL -->
+<div id="guide-panel">
+  <h3>What Am I Looking At?</h3>
+
+  <div class="guide-section">
+    <div class="guide-label cyan">Cyan Orbs — Data Points</div>
+    <p>Each glowing sphere is one data sample. Its horizontal position is the input (x1, x2), and its height is the true target value z. This is the "ground truth" the model is trying to learn.</p>
+  </div>
+
+  <div class="guide-section">
+    <div class="guide-label magenta">Magenta Surface — Predictions</div>
+    <p>The translucent surface shows what the model currently predicts at every (x, y) point. It starts flat (at the average value) and gradually warps to match the data as trees are added.</p>
+  </div>
+
+  <div class="guide-section">
+    <div class="guide-label blue">Blue Beams — Under-predictions</div>
+    <p>Vertical lines from the surface up to data points above it. The model is predicting too low here — these are positive residuals. Brighter = bigger error.</p>
+  </div>
+
+  <div class="guide-section">
+    <div class="guide-label red">Red Beams — Over-predictions</div>
+    <p>Lines from data points up to the surface above them. The model is predicting too high — negative residuals. The next tree will try to push predictions down here.</p>
+  </div>
+
+  <div class="guide-section">
+    <div class="guide-label orange">Orange Plane — Tree Split</div>
+    <p>When a tree is being built, this plane shows where the algorithm is splitting the data. It's partitioning the feature space to group similar errors together, then assigning each group an optimal correction.</p>
+  </div>
+
+  <div class="guide-section">
+    <div class="guide-label green">Loss Curve (HUD)</div>
+    <p>The sparkline in the bottom bar tracks Mean Squared Error over rounds. Watch it drop as the ensemble improves. Steep drops = the tree found a useful pattern. Plateaus = diminishing returns.</p>
+  </div>
+
+  <div class="guide-section">
+    <div class="guide-label orange">Taylor Lens (click a point)</div>
+    <p>Click any data point to see the math. The cyan curve is the actual loss function. The dashed orange parabola is the Taylor approximation — XGBoost uses this quadratic to cheaply find the optimal correction (green dot) without evaluating the full loss.</p>
+  </div>
+
+  <div class="guide-section">
+    <div class="guide-label cyan">Controls</div>
+    <p><b>Step</b> = add one tree. <b>Learning Rate</b> = how much each tree contributes (lower = more conservative). <b>Max Depth</b> = tree complexity (deeper = more specific corrections). <b>Speed</b> = animation pace.</p>
+  </div>
+</div>
+
+<div id="edu-tooltip"><div class="edu-title"></div><div class="edu-body"></div></div>
+
+<!-- LEADERBOARD -->
+<button id="lb-toggle">Leaderboard</button>
+<div id="leaderboard">
+  <h3>Leaderboard</h3>
+  <div id="leaderboard-empty">No runs saved yet. Train a model and hit Save Run!</div>
+  <table id="lb-table" style="display:none">
+    <thead><tr><th>#</th><th>Name</th><th>Rounds</th><th>Train</th><th>Test</th></tr></thead>
+    <tbody id="lb-body"></tbody>
+  </table>
+  <div class="lb-actions">
+    <button class="lb-btn" id="lb-save">Save Run</button>
+    <button class="lb-btn" id="lb-clear">Clear All</button>
+  </div>
+</div>
+
+<div id="title-overlay">
+  <h1>XGBoost</h1>
+  <div class="subtitle">Watch the Machine Think</div>
+</div>
+
+<div id="scene-indicator">
+  <div class="scene-title" id="scene-title-text"></div>
+  <div class="scene-desc" id="scene-desc-text"></div>
+</div>
+
+<div id="split-info">
+  <div class="split-title">Split Search</div>
+  <div class="split-detail" id="split-feature">Feature: --</div>
+  <div class="split-detail" id="split-threshold">Threshold: --</div>
+  <div class="split-gain">Gain: <span id="split-gain-val">--</span></div>
+</div>
+
+<div id="hud">
+  <div class="hud-section">
+    <button class="hud-btn" id="btn-step">Step</button>
+    <button class="hud-btn" id="btn-play">Play</button>
+    <button class="hud-btn reset" id="btn-reset">Reset</button>
+  </div>
+  <div class="hud-divider"></div>
+  <div class="hud-section">
+    <span class="round-badge" id="round-badge">Round 0 / 50</span>
+  </div>
+  <div class="hud-divider"></div>
+  <div class="hud-section">
+    <span class="hud-label">Train</span>
+    <svg id="loss-sparkline"></svg>
+    <span class="loss-value" id="loss-value">--</span>
+  </div>
+  <div class="hud-section">
+    <span class="hud-label">Test</span>
+    <svg id="test-sparkline"></svg>
+    <span class="loss-value" id="test-loss-value" style="color:var(--orange);text-shadow:0 0 8px rgba(255,158,0,0.4)">--</span>
+  </div>
+  <div class="hud-divider"></div>
+  <div class="hud-section">
+    <span class="hud-label">LR</span>
+    <input type="range" class="hud-slider" id="slider-lr" min="0.01" max="1" step="0.01" value="0.3">
+    <span class="hud-value" id="val-lr">0.30</span>
+  </div>
+  <div class="hud-section">
+    <span class="hud-label">Depth</span>
+    <input type="range" class="hud-slider" id="slider-depth" min="1" max="6" step="1" value="3">
+    <span class="hud-value" id="val-depth">3</span>
+  </div>
+  <div class="hud-section">
+    <span class="hud-label">Speed</span>
+    <input type="range" class="hud-slider" id="slider-speed" min="1" max="10" step="1" value="5">
+    <span class="hud-value" id="val-speed">5</span>
+  </div>
+</div>
+
+<div id="key-hints">
+  <kbd>Space</kbd> Step &nbsp; <kbd>P</kbd> Play/Pause &nbsp; <kbd>R</kbd> Reset &nbsp; <kbd>Click</kbd> Taylor Lens
+</div>
+
+<div id="taylor-lens">
+  <div id="taylor-lens-inner">
+    <button id="taylor-close">&times;</button>
+    <h2>The Taylor Lens</h2>
+    <div class="lens-subtitle">Instead of evaluating the full loss function, XGBoost approximates it as a parabola using the gradient (slope) and hessian (curvature). The minimum of this parabola gives the optimal correction — fast and elegant.</div>
+    <svg id="taylor-chart"></svg>
+    <div class="lens-stats">
+      <div class="lens-stat"><div class="label">Gradient (g) — slope of loss</div><div class="val grad" id="lens-g">--</div></div>
+      <div class="lens-stat"><div class="label">Hessian (h) — curvature</div><div class="val hess" id="lens-h">--</div></div>
+      <div class="lens-stat"><div class="label">Optimal Step &#948;* = −g/(h+λ)</div><div class="val delta" id="lens-delta">--</div></div>
+    </div>
+  </div>
+</div>
+
+<div id="tooltip"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+
+// ============================================================
+// CONFIG & STATE
+// ============================================================
+const CONFIG = {
+  nPoints: 64, // 8x8 grid
+  gridSize: 8,
+  lambda: 1.0,
+  maxRounds: 50,
+  featureRange: [-3, 3],
+};
+
+let STATE = {
+  learningRate: 0.3,
+  maxDepth: 3,
+  speed: 5,
+  round: 0,
+  playing: false,
+  playTimer: null,
+  lossHistory: [],
+  testLossHistory: [],
+  data: [],     // {x1, x2, y, yhat, idx}
+  testData: [],  // held-out test set from same distribution
+  predictions: [], // flat array of yhat for surface grid
+  animating: false,
+  selectedPoint: null,
+  currentScene: 'data', // data, residuals, split, update
+  trees: [],
+};
+
+// ============================================================
+// DATA GENERATION
+// ============================================================
+function generateData() {
+  const data = [];
+  const step = (CONFIG.featureRange[1] - CONFIG.featureRange[0]) / (CONFIG.gridSize - 1);
+  let idx = 0;
+  for (let i = 0; i < CONFIG.gridSize; i++) {
+    for (let j = 0; j < CONFIG.gridSize; j++) {
+      const x1 = CONFIG.featureRange[0] + i * step;
+      const x2 = CONFIG.featureRange[0] + j * step;
+      const noise = (Math.random() - 0.5) * 0.5;
+      const y = Math.sin(x1) + Math.cos(x2) + 0.3 * Math.sin(x1 * x2 * 0.5) + noise;
+      data.push({ x1, x2, y, yhat: 0, idx: idx++ });
+    }
+  }
+  // Initialize yhat to mean
+  const meanY = d3.mean(data, d => d.y);
+  data.forEach(d => d.yhat = meanY);
+  return data;
+}
+
+function generateTestData(n = 50) {
+  const data = [];
+  const range = CONFIG.featureRange;
+  for (let i = 0; i < n; i++) {
+    const x1 = range[0] + Math.random() * (range[1] - range[0]);
+    const x2 = range[0] + Math.random() * (range[1] - range[0]);
+    const noise = (Math.random() - 0.5) * 0.5;
+    const y = Math.sin(x1) + Math.cos(x2) + 0.3 * Math.sin(x1 * x2 * 0.5) + noise;
+    data.push({ x1, x2, y });
+  }
+  return data;
+}
+
+function computeTestLoss(testData) {
+  return 0.5 * d3.mean(testData, d => {
+    const pred = getPredictionAt(d.x1, d.x2, STATE.data);
+    return (d.y - pred) ** 2;
+  });
+}
+
+function computeLoss(data) {
+  return 0.5 * d3.mean(data, d => (d.y - d.yhat) ** 2);
+}
+
+// ============================================================
+// XGBOOST ALGORITHM
+// ============================================================
+function buildTree(data, maxDepth, lambda) {
+  // Compute gradients and hessians for squared error loss
+  // L = 0.5*(y - yhat)^2, g = yhat - y, h = 1
+  const grads = data.map(d => ({ g: d.yhat - d.y, h: 1.0, idx: d.idx }));
+
+  function buildNode(indices, depth) {
+    const G = d3.sum(indices, i => grads[i].g);
+    const H = d3.sum(indices, i => grads[i].h);
+    const leafWeight = -G / (H + lambda);
+
+    if (depth >= maxDepth || indices.length < 4) {
+      return { isLeaf: true, weight: leafWeight, indices, G, H };
+    }
+
+    let bestGain = 0;
+    let bestFeature = null;
+    let bestThreshold = null;
+    let bestLeft = null;
+    let bestRight = null;
+    let splitRecord = null;
+
+    // Try splits on both features
+    for (const feature of ['x1', 'x2']) {
+      const sorted = [...indices].sort((a, b) => data[a][feature] - data[b][feature]);
+
+      for (let k = 1; k < sorted.length; k++) {
+        const leftIndices = sorted.slice(0, k);
+        const rightIndices = sorted.slice(k);
+
+        const GL = d3.sum(leftIndices, i => grads[i].g);
+        const HL = d3.sum(leftIndices, i => grads[i].h);
+        const GR = G - GL;
+        const HR = H - HL;
+
+        const gain = 0.5 * (
+          (GL * GL) / (HL + lambda) +
+          (GR * GR) / (HR + lambda) -
+          (G * G) / (H + lambda)
+        );
+
+        if (gain > bestGain) {
+          bestGain = gain;
+          bestFeature = feature;
+          bestThreshold = (data[sorted[k - 1]][feature] + data[sorted[k]][feature]) / 2;
+          bestLeft = leftIndices;
+          bestRight = rightIndices;
+        }
+      }
+    }
+
+    if (bestGain <= 0) {
+      return { isLeaf: true, weight: leafWeight, indices, G, H };
+    }
+
+    return {
+      isLeaf: false,
+      feature: bestFeature,
+      threshold: bestThreshold,
+      gain: bestGain,
+      left: buildNode(bestLeft, depth + 1),
+      right: buildNode(bestRight, depth + 1),
+      indices,
+      G, H
+    };
+  }
+
+  const allIndices = data.map((_, i) => i);
+  return buildNode(allIndices, 0);
+}
+
+function predictTree(tree, x1, x2) {
+  if (tree.isLeaf) return tree.weight;
+  const val = tree.feature === 'x1' ? x1 : x2;
+  return val < tree.threshold ? predictTree(tree.left, x1, x2) : predictTree(tree.right, x1, x2);
+}
+
+function collectSplits(tree, splits = []) {
+  if (!tree.isLeaf) {
+    splits.push({ feature: tree.feature, threshold: tree.threshold, gain: tree.gain, indices: tree.indices });
+    collectSplits(tree.left, splits);
+    collectSplits(tree.right, splits);
+  }
+  return splits;
+}
+
+// ============================================================
+// THREE.JS SETUP
+// ============================================================
+const canvas = document.getElementById('three-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ReinhardToneMapping;
+renderer.toneMappingExposure = 1.5;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a1a);
+scene.fog = new THREE.FogExp2(0x0a0a1a, 0.015);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+camera.position.set(12, 10, 12);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.05;
+controls.minDistance = 5;
+controls.maxDistance = 40;
+controls.target.set(0, 0, 0);
+
+// Post-processing
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.8, 0.4, 0.85
+);
+composer.addPass(bloomPass);
+
+// Lights
+const ambientLight = new THREE.AmbientLight(0x222244, 0.5);
+scene.add(ambientLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.3);
+dirLight.position.set(10, 20, 10);
+scene.add(dirLight);
+
+// ============================================================
+// STARFIELD
+// ============================================================
+function createStarfield() {
+  const starCount = 2000;
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array(starCount * 3);
+  const sizes = new Float32Array(starCount);
+  for (let i = 0; i < starCount; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 100;
+    positions[i * 3 + 1] = (Math.random() - 0.5) * 100;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 100;
+    sizes[i] = Math.random() * 1.5 + 0.3;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+
+  const mat = new THREE.PointsMaterial({
+    color: 0x4488cc,
+    size: 0.15,
+    transparent: true,
+    opacity: 0.6,
+    sizeAttenuation: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  return new THREE.Points(geo, mat);
+}
+const stars = createStarfield();
+scene.add(stars);
+
+// ============================================================
+// GRID FLOOR
+// ============================================================
+function createGridFloor() {
+  const gridHelper = new THREE.GridHelper(20, 20, 0x112244, 0x0a1528);
+  gridHelper.position.y = -5;
+  gridHelper.material.transparent = true;
+  gridHelper.material.opacity = 0.3;
+  return gridHelper;
+}
+scene.add(createGridFloor());
+
+// ============================================================
+// DATA POINTS (glowing orbs)
+// ============================================================
+const SCALE = { x: 1.8, y: 2.5, z: 1.8 };
+function dataToWorld(d) {
+  return new THREE.Vector3(d.x1 * SCALE.x, d.y * SCALE.y, d.x2 * SCALE.z);
+}
+function predToWorldY(d) {
+  return d.yhat * SCALE.y;
+}
+
+// Instanced spheres for data points
+const pointGeometry = new THREE.SphereGeometry(0.12, 16, 12);
+const pointMaterial = new THREE.MeshStandardMaterial({
+  color: 0x00fff5,
+  emissive: 0x00fff5,
+  emissiveIntensity: 0.6,
+  metalness: 0.3,
+  roughness: 0.4,
+  transparent: true,
+  opacity: 0.9,
+});
+
+let dataPointMeshes = [];
+let residualLines = [];
+let dataSphereGroup = new THREE.Group();
+let residualGroup = new THREE.Group();
+scene.add(dataSphereGroup);
+scene.add(residualGroup);
+
+function createDataPoints(data) {
+  // Clear old
+  dataSphereGroup.clear();
+  dataPointMeshes = [];
+
+  data.forEach((d, i) => {
+    const mesh = new THREE.Mesh(pointGeometry, pointMaterial.clone());
+    const pos = dataToWorld(d);
+    mesh.position.copy(pos);
+    mesh.userData = { idx: i };
+    dataSphereGroup.add(mesh);
+    dataPointMeshes.push(mesh);
+  });
+}
+
+// ============================================================
+// PREDICTION SURFACE
+// ============================================================
+let surfaceMesh = null;
+const surfaceGridRes = 30;
+
+function createSurface(data) {
+  if (surfaceMesh) scene.remove(surfaceMesh);
+
+  const geo = new THREE.PlaneGeometry(
+    (CONFIG.featureRange[1] - CONFIG.featureRange[0]) * SCALE.x,
+    (CONFIG.featureRange[1] - CONFIG.featureRange[0]) * SCALE.z,
+    surfaceGridRes - 1,
+    surfaceGridRes - 1
+  );
+  geo.rotateX(-Math.PI / 2);
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xff006e,
+    emissive: 0xff006e,
+    emissiveIntensity: 0.15,
+    transparent: true,
+    opacity: 0.35,
+    side: THREE.DoubleSide,
+    wireframe: false,
+    metalness: 0.1,
+    roughness: 0.6,
+  });
+
+  surfaceMesh = new THREE.Mesh(geo, mat);
+  scene.add(surfaceMesh);
+
+  // Also add wireframe
+  const wireMat = new THREE.MeshBasicMaterial({
+    color: 0xff006e,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.15,
+  });
+  const wireMesh = new THREE.Mesh(geo.clone(), wireMat);
+  wireMesh.name = 'surfaceWire';
+  surfaceMesh.add(wireMesh);
+
+  updateSurface(data);
+}
+
+function updateSurface(data, tree = null) {
+  if (!surfaceMesh) return;
+  const positions = surfaceMesh.geometry.attributes.position;
+  const range = CONFIG.featureRange;
+  const step = (range[1] - range[0]) / (surfaceGridRes - 1);
+
+  for (let i = 0; i < surfaceGridRes; i++) {
+    for (let j = 0; j < surfaceGridRes; j++) {
+      const idx = i * surfaceGridRes + j;
+      const x1 = range[0] + j * step;
+      const x2 = range[0] + i * step;
+
+      // Find prediction: use current model (nearest data or interpolate)
+      let yhat;
+      if (tree) {
+        // After a tree is built, use full model prediction
+        yhat = getPredictionAt(x1, x2, data);
+      } else {
+        yhat = getPredictionAt(x1, x2, data);
+      }
+      positions.setY(idx, yhat * SCALE.y);
+    }
+  }
+  positions.needsUpdate = true;
+  surfaceMesh.geometry.computeVertexNormals();
+
+  // Update wireframe
+  const wire = surfaceMesh.getObjectByName('surfaceWire');
+  if (wire) {
+    const wPos = wire.geometry.attributes.position;
+    for (let i = 0; i < positions.count; i++) {
+      wPos.setY(i, positions.getY(i));
+    }
+    wPos.needsUpdate = true;
+  }
+}
+
+function getPredictionAt(x1, x2, data) {
+  // For surface visualization, use the tree ensemble to predict at arbitrary points
+  let pred = d3.mean(data, d => d.y); // base prediction = mean
+  for (const tree of STATE.trees) {
+    pred += (tree._lr || STATE.learningRate) * predictTree(tree, x1, x2);
+  }
+  return pred;
+}
+
+// ============================================================
+// RESIDUAL BEAMS
+// ============================================================
+function createResiduals(data) {
+  residualGroup.clear();
+  residualLines = [];
+
+  data.forEach((d, i) => {
+    const residual = d.y - d.yhat;
+    const color = residual > 0 ? new THREE.Color(0x4488ff) : new THREE.Color(0xff4444);
+    const intensity = Math.min(Math.abs(residual) / 2, 1);
+
+    const mat = new THREE.LineBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.3 + intensity * 0.6,
+      linewidth: 1,
+    });
+
+    const geo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(d.x1 * SCALE.x, d.y * SCALE.y, d.x2 * SCALE.z),
+      new THREE.Vector3(d.x1 * SCALE.x, d.yhat * SCALE.y, d.x2 * SCALE.z),
+    ]);
+
+    const line = new THREE.Line(geo, mat);
+    line.userData = { idx: i, residual };
+    residualGroup.add(line);
+    residualLines.push(line);
+  });
+}
+
+function updateResiduals(data) {
+  data.forEach((d, i) => {
+    if (!residualLines[i]) return;
+    const line = residualLines[i];
+    const residual = d.y - d.yhat;
+    const positions = line.geometry.attributes.position;
+    positions.setY(1, d.yhat * SCALE.y);
+    positions.needsUpdate = true;
+
+    const intensity = Math.min(Math.abs(residual) / 2, 1);
+    const color = residual > 0 ? new THREE.Color(0x4488ff) : new THREE.Color(0xff4444);
+    line.material.color = color;
+    line.material.opacity = 0.2 + intensity * 0.7;
+    line.userData.residual = residual;
+  });
+}
+
+// ============================================================
+// SPLIT PLANE VISUALIZATION
+// ============================================================
+let splitPlane = null;
+function showSplitPlane(feature, threshold, gain) {
+  if (splitPlane) scene.remove(splitPlane);
+
+  const size = (CONFIG.featureRange[1] - CONFIG.featureRange[0]) * SCALE.x;
+  const height = 10;
+  const geo = new THREE.PlaneGeometry(size, height);
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xff9e00,
+    transparent: true,
+    opacity: 0.08,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  splitPlane = new THREE.Mesh(geo, mat);
+
+  if (feature === 'x1') {
+    splitPlane.position.set(threshold * SCALE.x, 0, 0);
+    splitPlane.rotation.y = Math.PI / 2;
+  } else {
+    splitPlane.position.set(0, 0, threshold * SCALE.z);
+  }
+
+  // Add glowing edge
+  const edgeGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-size / 2, -height / 2, 0),
+    new THREE.Vector3(size / 2, -height / 2, 0),
+    new THREE.Vector3(size / 2, height / 2, 0),
+    new THREE.Vector3(-size / 2, height / 2, 0),
+    new THREE.Vector3(-size / 2, -height / 2, 0),
+  ]);
+  const edgeMat = new THREE.LineBasicMaterial({
+    color: 0xff9e00,
+    transparent: true,
+    opacity: 0.5,
+  });
+  const edgeLine = new THREE.Line(edgeGeo, edgeMat);
+  splitPlane.add(edgeLine);
+
+  scene.add(splitPlane);
+}
+
+function hideSplitPlane() {
+  if (splitPlane) {
+    scene.remove(splitPlane);
+    splitPlane = null;
+  }
+}
+
+// ============================================================
+// RAYCASTING FOR POINT SELECTION
+// ============================================================
+const raycaster = new THREE.Raycaster();
+raycaster.params.Points = { threshold: 0.3 };
+const mouse = new THREE.Vector2();
+
+canvas.addEventListener('click', (e) => {
+  if (STATE.animating) return;
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+  raycaster.setFromCamera(mouse, camera);
+  const intersects = raycaster.intersectObjects(dataPointMeshes);
+
+  if (intersects.length > 0) {
+    const idx = intersects[0].object.userData.idx;
+    openTaylorLens(idx);
+  }
+});
+
+// Hover tooltip
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+  raycaster.setFromCamera(mouse, camera);
+  const intersects = raycaster.intersectObjects(dataPointMeshes);
+
+  const tooltip = document.getElementById('tooltip');
+  if (intersects.length > 0) {
+    const idx = intersects[0].object.userData.idx;
+    const d = STATE.data[idx];
+    const residual = (d.y - d.yhat).toFixed(3);
+    const absRes = Math.abs(parseFloat(residual));
+    const resLabel = parseFloat(residual) > 0 ? 'under-predicting' : parseFloat(residual) < 0 ? 'over-predicting' : 'perfect';
+    tooltip.innerHTML = `<b>Data Point #${idx}</b><br>` +
+      `<span style="color:var(--text-dim)">Input:</span> x₁=${d.x1.toFixed(2)}, x₂=${d.x2.toFixed(2)}<br>` +
+      `<span style="color:var(--cyan)">True value:</span> ${d.y.toFixed(3)}<br>` +
+      `<span style="color:var(--magenta)">Prediction:</span> ${d.yhat.toFixed(3)}<br>` +
+      `<span style="color:${parseFloat(residual) > 0 ? '#4488ff' : '#ff4444'}">Error: ${residual}</span> <span style="color:var(--text-dim)">(${resLabel})</span><br>` +
+      `<span style="color:var(--text-dim);font-size:0.55rem">Click to open Taylor Lens</span>`;
+    tooltip.style.left = (e.clientX + 12) + 'px';
+    tooltip.style.top = (e.clientY - 10) + 'px';
+    tooltip.classList.add('visible');
+    document.body.style.cursor = 'pointer';
+  } else {
+    tooltip.classList.remove('visible');
+    document.body.style.cursor = 'default';
+  }
+});
+
+// ============================================================
+// TAYLOR LENS
+// ============================================================
+function openTaylorLens(idx) {
+  const d = STATE.data[idx];
+  const g = d.yhat - d.y; // gradient
+  const h = 1.0;           // hessian for squared error
+  const deltaStar = -g / (h + CONFIG.lambda);
+
+  document.getElementById('lens-g').textContent = g.toFixed(4);
+  document.getElementById('lens-h').textContent = h.toFixed(4);
+  document.getElementById('lens-delta').textContent = deltaStar.toFixed(4);
+
+  drawTaylorChart(d, g, h, deltaStar);
+
+  const modal = document.getElementById('taylor-lens');
+  modal.style.display = 'flex';
+  requestAnimationFrame(() => modal.classList.add('visible'));
+  STATE.selectedPoint = idx;
+
+  // Highlight the selected point
+  dataPointMeshes.forEach((m, i) => {
+    m.material.emissiveIntensity = i === idx ? 1.5 : 0.6;
+    m.scale.setScalar(i === idx ? 1.8 : 1.0);
+  });
+}
+
+function closeTaylorLens() {
+  const modal = document.getElementById('taylor-lens');
+  modal.classList.remove('visible');
+  setTimeout(() => { modal.style.display = 'none'; }, 400);
+  STATE.selectedPoint = null;
+
+  dataPointMeshes.forEach(m => {
+    m.material.emissiveIntensity = 0.6;
+    m.scale.setScalar(1.0);
+  });
+}
+
+document.getElementById('taylor-close').addEventListener('click', closeTaylorLens);
+document.getElementById('taylor-lens').addEventListener('click', (e) => {
+  if (e.target === document.getElementById('taylor-lens')) closeTaylorLens();
+});
+
+function drawTaylorChart(d, g, h, deltaStar) {
+  const svg = d3.select('#taylor-chart');
+  svg.selectAll('*').remove();
+
+  const rect = document.getElementById('taylor-chart').getBoundingClientRect();
+  const width = rect.width || 552;
+  const height = rect.height || 280;
+  const margin = { top: 20, right: 30, bottom: 30, left: 45 };
+  const w = width - margin.left - margin.right;
+  const hh = height - margin.top - margin.bottom;
+
+  svg.attr('viewBox', `0 0 ${width} ${height}`);
+
+  const gEl = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
+
+  // Range of delta to show
+  const deltaRange = Math.max(Math.abs(deltaStar) * 3, 1.5);
+  const xScale = d3.scaleLinear().domain([-deltaRange, deltaRange]).range([0, w]);
+  const yhat = d.yhat;
+
+  // Actual loss L(yhat + delta) = 0.5*(y - yhat - delta)^2
+  const nSamples = 200;
+  const lossData = [];
+  const taylorData = [];
+  const L0 = 0.5 * (d.y - yhat) ** 2;
+  for (let i = 0; i <= nSamples; i++) {
+    const delta = -deltaRange + (2 * deltaRange * i) / nSamples;
+    const lossVal = 0.5 * (d.y - yhat - delta) ** 2;
+    const taylorVal = L0 + g * delta + 0.5 * h * delta ** 2;
+    lossData.push({ delta, val: lossVal });
+    taylorData.push({ delta, val: taylorVal });
+  }
+
+  const allVals = [...lossData.map(d => d.val), ...taylorData.map(d => d.val)];
+  const yMin = Math.max(0, d3.min(allVals) - 0.2);
+  const yMax = d3.max(allVals) * 1.1;
+  const yScale = d3.scaleLinear().domain([yMin, yMax]).range([hh, 0]);
+
+  // Axes
+  gEl.append('g').attr('class', 'axis').attr('transform', `translate(0,${hh})`).call(d3.axisBottom(xScale).ticks(6));
+  gEl.append('g').attr('class', 'axis').call(d3.axisLeft(yScale).ticks(5));
+
+  // Axis labels
+  gEl.append('text').attr('x', w / 2).attr('y', hh + 26).attr('text-anchor', 'middle')
+    .attr('fill', 'var(--text-dim)').attr('font-size', '9px').attr('font-family', 'var(--mono)')
+    .text('delta (step size)');
+  gEl.append('text').attr('x', -hh / 2).attr('y', -32).attr('text-anchor', 'middle')
+    .attr('transform', 'rotate(-90)').attr('fill', 'var(--text-dim)').attr('font-size', '9px')
+    .attr('font-family', 'var(--mono)').text('Loss');
+
+  const line = d3.line().x(d => xScale(d.delta)).y(d => yScale(d.val)).curve(d3.curveBasis);
+
+  // Actual loss curve
+  gEl.append('path').datum(lossData).attr('d', line)
+    .attr('fill', 'none').attr('stroke', '#00fff5').attr('stroke-width', 2.5)
+    .attr('filter', 'drop-shadow(0 0 6px rgba(0,255,245,0.6))');
+
+  // Taylor approximation (dashed)
+  gEl.append('path').datum(taylorData).attr('d', line)
+    .attr('fill', 'none').attr('stroke', '#ff9e00').attr('stroke-width', 2)
+    .attr('stroke-dasharray', '6,4')
+    .attr('filter', 'drop-shadow(0 0 6px rgba(255,158,0,0.5))');
+
+  // Gradient tangent line at delta=0
+  const tangentLen = deltaRange * 0.4;
+  gEl.append('line')
+    .attr('x1', xScale(-tangentLen)).attr('y1', yScale(L0 - g * tangentLen))
+    .attr('x2', xScale(tangentLen)).attr('y2', yScale(L0 + g * tangentLen))
+    .attr('stroke', '#00fff5').attr('stroke-width', 1).attr('stroke-dasharray', '3,3').attr('opacity', 0.5);
+
+  // Optimal step marker
+  const optY = 0.5 * (d.y - yhat - deltaStar) ** 2;
+  gEl.append('circle')
+    .attr('cx', xScale(deltaStar)).attr('cy', yScale(optY))
+    .attr('r', 6).attr('fill', '#39ff14').attr('stroke', '#fff').attr('stroke-width', 1)
+    .attr('filter', 'drop-shadow(0 0 8px rgba(57,255,20,0.8))');
+
+  // Delta* vertical drop line
+  gEl.append('line')
+    .attr('x1', xScale(deltaStar)).attr('y1', yScale(optY))
+    .attr('x2', xScale(deltaStar)).attr('y2', yScale(yMin))
+    .attr('stroke', '#39ff14').attr('stroke-width', 1).attr('stroke-dasharray', '2,3').attr('opacity', 0.5);
+
+  // Label for delta*
+  gEl.append('text')
+    .attr('x', xScale(deltaStar)).attr('y', yScale(optY) - 12)
+    .attr('text-anchor', 'middle').attr('fill', '#39ff14').attr('font-size', '10px')
+    .attr('font-weight', '700').attr('font-family', 'var(--mono)')
+    .text(`\u03B4* = ${deltaStar.toFixed(3)}`);
+
+  // Legend
+  const legend = gEl.append('g').attr('transform', `translate(${w - 120}, 5)`);
+  legend.append('line').attr('x1', 0).attr('y1', 0).attr('x2', 20).attr('y2', 0)
+    .attr('stroke', '#00fff5').attr('stroke-width', 2);
+  legend.append('text').attr('x', 25).attr('y', 4).attr('fill', '#00fff5').attr('font-size', '9px')
+    .attr('font-family', 'var(--mono)').text('Actual Loss');
+  legend.append('line').attr('x1', 0).attr('y1', 16).attr('x2', 20).attr('y2', 16)
+    .attr('stroke', '#ff9e00').attr('stroke-width', 2).attr('stroke-dasharray', '4,3');
+  legend.append('text').attr('x', 25).attr('y', 20).attr('fill', '#ff9e00').attr('font-size', '9px')
+    .attr('font-family', 'var(--mono)').text('Taylor Approx');
+
+  // Animate the Taylor parabola "breathing"
+  const taylorPath = gEl.selectAll('path').filter(function() {
+    return d3.select(this).attr('stroke') === '#ff9e00';
+  });
+
+  function breathe() {
+    taylorPath.transition().duration(2000).attr('stroke-opacity', 0.5)
+      .transition().duration(2000).attr('stroke-opacity', 1)
+      .on('end', breathe);
+  }
+  breathe();
+}
+
+// ============================================================
+// SCENE MANAGEMENT & ANIMATIONS
+// ============================================================
+function showSceneIndicator(title, desc, duration = 2500) {
+  const el = document.getElementById('scene-indicator');
+  document.getElementById('scene-title-text').textContent = title;
+  document.getElementById('scene-desc-text').textContent = desc;
+  el.classList.add('visible');
+  setTimeout(() => el.classList.remove('visible'), duration);
+}
+
+async function performStep() {
+  if (STATE.animating || STATE.round >= CONFIG.maxRounds) return;
+  STATE.animating = true;
+  STATE.stepCancelled = false;
+
+  const data = STATE.data;
+  const speed = STATE.speed;
+  const baseDur = Math.max(100, 800 - speed * 70);
+
+  function cancelled() { return STATE.stepCancelled; }
+
+  // Phase 1: Show residuals
+  showSceneIndicator('The Residuals', 'Measuring the gap between truth and prediction');
+  createResiduals(data);
+  await sleep(baseDur * 2);
+  if (cancelled()) return finishStep();
+
+  // Phase 2: Build tree with split visualization
+  showSceneIndicator('The Split', 'Searching for the optimal partition of the feature space');
+  const splitInfoEl = document.getElementById('split-info');
+  splitInfoEl.classList.add('visible');
+
+  const tree = buildTree(data, STATE.maxDepth, CONFIG.lambda);
+  const splits = collectSplits(tree);
+
+  // Animate splits one by one
+  for (let s = 0; s < splits.length; s++) {
+    if (cancelled()) break;
+    const split = splits[s];
+    document.getElementById('split-feature').textContent = `Feature: ${split.feature}`;
+    document.getElementById('split-threshold').textContent = `Threshold: ${split.threshold.toFixed(3)}`;
+    document.getElementById('split-gain-val').textContent = split.gain.toFixed(4);
+
+    showSplitPlane(split.feature, split.threshold, split.gain);
+
+    // Flash data points on each side
+    split.indices.forEach(idx => {
+      const d = data[idx];
+      const val = split.feature === 'x1' ? d.x1 : d.x2;
+      const mesh = dataPointMeshes[idx];
+      if (val < split.threshold) {
+        mesh.material.emissive.setHex(0x4488ff);
+      } else {
+        mesh.material.emissive.setHex(0xff4444);
+      }
+    });
+
+    await sleep(baseDur);
+
+    // Reset colors
+    split.indices.forEach(idx => {
+      dataPointMeshes[idx].material.emissive.setHex(0x00fff5);
+    });
+  }
+
+  hideSplitPlane();
+  splitInfoEl.classList.remove('visible');
+  if (cancelled()) return finishStep();
+
+  // Phase 3: Apply update (always complete this even if paused, so state stays consistent)
+  showSceneIndicator('The Update', 'The prediction surface evolves to reduce error');
+  tree._lr = STATE.learningRate; // snapshot the LR used for this tree
+  STATE.trees.push(tree);
+  STATE.round++;
+
+  // Animate the yhat update smoothly
+  const oldYhats = data.map(d => d.yhat);
+  const treePreds = data.map(d => predictTree(tree, d.x1, d.x2));
+  const newYhats = data.map((d, i) => oldYhats[i] + STATE.learningRate * treePreds[i]);
+
+  const animSteps = 30;
+  for (let step = 1; step <= animSteps; step++) {
+    const t = step / animSteps;
+    const eased = t * t * (3 - 2 * t); // smoothstep
+    data.forEach((d, i) => {
+      d.yhat = oldYhats[i] + (newYhats[i] - oldYhats[i]) * eased;
+    });
+    updateResiduals(data);
+    updateSurface(data, tree);
+    await sleep(baseDur / 10);
+  }
+
+  // Finalize
+  data.forEach((d, i) => { d.yhat = newYhats[i]; });
+
+  const loss = computeLoss(data);
+  const testLoss = computeTestLoss(STATE.testData);
+  STATE.lossHistory.push(loss);
+  STATE.testLossHistory.push(testLoss);
+  updateHUD();
+
+  await sleep(baseDur);
+  STATE.animating = false;
+}
+
+function finishStep() {
+  hideSplitPlane();
+  document.getElementById('split-info').classList.remove('visible');
+  dataPointMeshes.forEach(m => m.material.emissive.setHex(0x00fff5));
+  STATE.animating = false;
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// ============================================================
+// HUD UPDATES
+// ============================================================
+function updateHUD() {
+  document.getElementById('round-badge').textContent = `Round ${STATE.round} / ${CONFIG.maxRounds}`;
+
+  const loss = STATE.lossHistory.length > 0 ? STATE.lossHistory[STATE.lossHistory.length - 1] : computeLoss(STATE.data);
+  document.getElementById('loss-value').textContent = loss.toFixed(4);
+
+  const testLoss = STATE.testLossHistory.length > 0 ? STATE.testLossHistory[STATE.testLossHistory.length - 1] : '--';
+  document.getElementById('test-loss-value').textContent = typeof testLoss === 'number' ? testLoss.toFixed(4) : testLoss;
+
+  drawLossSparkline();
+  drawTestSparkline();
+}
+
+function drawLossSparkline() {
+  const svg = d3.select('#loss-sparkline');
+  svg.selectAll('*').remove();
+
+  if (STATE.lossHistory.length < 2) return;
+
+  const w = 120, h = 32;
+  svg.attr('viewBox', `0 0 ${w} ${h}`);
+
+  const x = d3.scaleLinear().domain([0, STATE.lossHistory.length - 1]).range([2, w - 2]);
+  const y = d3.scaleLinear().domain([0, d3.max(STATE.lossHistory) * 1.1]).range([h - 2, 2]);
+
+  const line = d3.line()
+    .x((d, i) => x(i))
+    .y(d => y(d))
+    .curve(d3.curveMonotoneX);
+
+  svg.append('path')
+    .datum(STATE.lossHistory)
+    .attr('d', line);
+}
+
+function drawTestSparkline() {
+  const svg = d3.select('#test-sparkline');
+  svg.selectAll('*').remove();
+
+  if (STATE.testLossHistory.length < 2) return;
+
+  const w = 120, h = 32;
+  svg.attr('viewBox', `0 0 ${w} ${h}`);
+
+  const allLoss = [...STATE.lossHistory, ...STATE.testLossHistory];
+  const x = d3.scaleLinear().domain([0, STATE.testLossHistory.length - 1]).range([2, w - 2]);
+  const y = d3.scaleLinear().domain([0, d3.max(allLoss) * 1.1]).range([h - 2, 2]);
+
+  const line = d3.line()
+    .x((d, i) => x(i))
+    .y(d => y(d))
+    .curve(d3.curveMonotoneX);
+
+  svg.append('path')
+    .datum(STATE.testLossHistory)
+    .attr('d', line);
+}
+
+// ============================================================
+// CONTROLS
+// ============================================================
+document.getElementById('btn-step').addEventListener('click', performStep);
+document.getElementById('btn-play').addEventListener('click', togglePlay);
+document.getElementById('btn-reset').addEventListener('click', resetAll);
+
+document.getElementById('slider-lr').addEventListener('input', e => {
+  STATE.learningRate = parseFloat(e.target.value);
+  document.getElementById('val-lr').textContent = STATE.learningRate.toFixed(2);
+});
+document.getElementById('slider-depth').addEventListener('input', e => {
+  STATE.maxDepth = parseInt(e.target.value);
+  document.getElementById('val-depth').textContent = STATE.maxDepth;
+});
+document.getElementById('slider-speed').addEventListener('input', e => {
+  STATE.speed = parseInt(e.target.value);
+  document.getElementById('val-speed').textContent = STATE.speed;
+});
+
+// Keyboard controls
+document.addEventListener('keydown', e => {
+  // Don't capture keys when typing in an input
+  if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) return;
+  if (document.getElementById('taylor-lens').classList.contains('visible')) {
+    if (e.key === 'Escape') closeTaylorLens();
+    return;
+  }
+  if (e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); performStep(); }
+  if (e.key === 'p' || e.key === 'P') togglePlay();
+  if (e.key === 'r' || e.key === 'R') resetAll();
+});
+
+function togglePlay() {
+  STATE.playing = !STATE.playing;
+  const btn = document.getElementById('btn-play');
+  btn.textContent = STATE.playing ? 'Pause' : 'Play';
+  btn.classList.toggle('active', STATE.playing);
+
+  if (STATE.playing) {
+    playLoop();
+  } else {
+    // Cancel current step animations so it stops promptly
+    STATE.stepCancelled = true;
+  }
+}
+
+async function playLoop() {
+  while (STATE.playing && STATE.round < CONFIG.maxRounds) {
+    await performStep();
+    await sleep(200);
+  }
+  if (STATE.round >= CONFIG.maxRounds) {
+    STATE.playing = false;
+    document.getElementById('btn-play').textContent = 'Play';
+    document.getElementById('btn-play').classList.remove('active');
+    // Auto-save to leaderboard on completion
+    const finalTestLoss = STATE.testLossHistory[STATE.testLossHistory.length - 1];
+    saveRun(true);
+    showSceneIndicator('Training Complete', `Test loss: ${finalTestLoss.toFixed(6)} — name your run!`, 4000);
+  }
+}
+
+function resetAll() {
+  STATE.playing = false;
+  STATE.round = 0;
+  STATE.trees = [];
+  STATE.lossHistory = [];
+  STATE.testLossHistory = [];
+  STATE.animating = false;
+
+  document.getElementById('btn-play').textContent = 'Play';
+  document.getElementById('btn-play').classList.remove('active');
+
+  STATE.data = generateData();
+  STATE.testData = generateTestData(50);
+  createDataPoints(STATE.data);
+  createSurface(STATE.data);
+  createResiduals(STATE.data);
+  updateHUD();
+
+  showSceneIndicator('The Data', '200 data points on z = sin(x) + cos(y) + noise', 3000);
+}
+
+// ============================================================
+// ANIMATION LOOP
+// ============================================================
+const clock = new THREE.Clock();
+let pulseTime = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = clock.getDelta();
+  pulseTime += delta;
+
+  // Rotate stars slowly
+  stars.rotation.y += delta * 0.01;
+  stars.rotation.x += delta * 0.005;
+
+  // Pulse residual beams
+  residualLines.forEach(line => {
+    const intensity = Math.abs(line.userData.residual || 0);
+    const pulse = 0.4 + 0.3 * Math.sin(pulseTime * (1.5 + intensity) + line.userData.idx * 0.1);
+    const baseOpacity = Math.min(0.3 + intensity * 0.5, 0.95);
+    line.material.opacity = baseOpacity * pulse;
+  });
+
+  // Pulse data points gently
+  dataPointMeshes.forEach((mesh, i) => {
+    if (STATE.selectedPoint === i) return;
+    const scale = 1.0 + 0.08 * Math.sin(pulseTime * 1.2 + i * 0.3);
+    mesh.scale.setScalar(scale);
+  });
+
+  // Gentle surface breathing
+  if (surfaceMesh) {
+    surfaceMesh.material.opacity = 0.3 + 0.05 * Math.sin(pulseTime * 0.8);
+  }
+
+  // Split plane animation
+  if (splitPlane) {
+    splitPlane.material.opacity = 0.05 + 0.06 * Math.sin(pulseTime * 3);
+  }
+
+  controls.update();
+  composer.render();
+}
+
+// ============================================================
+// RESIZE
+// ============================================================
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ============================================================
+// INTRO OVERLAY
+// ============================================================
+document.getElementById('intro-start').addEventListener('click', () => {
+  const intro = document.getElementById('intro-overlay');
+  intro.classList.add('hidden');
+  setTimeout(() => intro.style.display = 'none', 800);
+});
+
+// ============================================================
+// GUIDE PANEL
+// ============================================================
+const guideToggle = document.getElementById('guide-toggle');
+const guidePanel = document.getElementById('guide-panel');
+guideToggle.addEventListener('click', () => {
+  const isOpen = guidePanel.classList.contains('visible');
+  guidePanel.classList.toggle('visible');
+  guideToggle.classList.toggle('shifted');
+  guideToggle.textContent = isOpen ? '? Guide' : 'Close';
+});
+
+// ============================================================
+// EDUCATIONAL HOVERS ON HUD ELEMENTS
+// ============================================================
+const eduTooltip = document.getElementById('edu-tooltip');
+const eduTitle = eduTooltip.querySelector('.edu-title');
+const eduBody = eduTooltip.querySelector('.edu-body');
+
+const eduHints = {
+  'btn-step': ['Step', 'Adds one decision tree to the ensemble. The tree is trained on the current residuals (errors), then predictions update.'],
+  'btn-play': ['Play / Pause', 'Auto-advance through boosting rounds. Watch the surface converge to the data over time.'],
+  'btn-reset': ['Reset', 'Start over with fresh data and no trees. The surface goes back to flat (mean prediction).'],
+  'slider-lr': ['Learning Rate', 'Controls how much each tree contributes. Low values (0.05-0.1) = cautious, many small corrections. High values (0.5+) = aggressive, fewer trees needed but risk overshooting.'],
+  'slider-depth': ['Max Depth', 'How many levels deep each tree can grow. Depth 1 = "stumps" (simple splits). Depth 5+ = complex trees that can carve up the space finely. Deeper trees risk overfitting.'],
+  'slider-speed': ['Animation Speed', 'How fast the split search and surface update animations play.'],
+  'loss-sparkline': ['Train Loss', 'MSE on the training data over rounds. This always decreases — the model is being trained to fit these exact points.'],
+  'loss-value': ['Train Loss', 'Current MSE on training data. This will always go down, but a low train loss doesn\'t mean the model generalizes well.'],
+  'test-sparkline': ['Test Loss', 'MSE on 50 held-out points the model has never seen. If this rises while train loss falls, the model is overfitting — memorizing noise instead of learning the true pattern.'],
+  'test-loss-value': ['Test Loss', 'Current MSE on unseen test data. This is what the leaderboard ranks by. Watch for it to diverge from train loss — that\'s the overfitting signal.'],
+  'round-badge': ['Round Counter', 'How many trees have been added to the ensemble. XGBoost builds trees sequentially — each one corrects the errors left by all previous trees.'],
+};
+
+Object.entries(eduHints).forEach(([id, [title, body]]) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('mouseenter', (e) => {
+    eduTitle.textContent = title;
+    eduBody.textContent = body;
+    eduTooltip.classList.add('visible');
+    positionEduTooltip(e);
+  });
+  el.addEventListener('mousemove', positionEduTooltip);
+  el.addEventListener('mouseleave', () => eduTooltip.classList.remove('visible'));
+});
+
+// Also add edu hovers for HUD labels
+document.querySelectorAll('.hud-label').forEach(label => {
+  const text = label.textContent.trim();
+  const hints = {
+    'Train': ['Train Loss (MSE)', 'Mean Squared Error on the 64 training points — the data the model is fitted on. Always decreases. Low train loss alone doesn\'t mean the model is good.'],
+    'Test': ['Test Loss (MSE)', 'MSE on 50 unseen test points from the same distribution. This is the true measure of generalization. If it starts rising, you\'re overfitting!'],
+    'LR': ['Learning Rate (η)', 'Shrinks each tree\'s contribution: new_prediction = old + η × tree_output. Lower η means more trees needed but better generalization. Think of it as step size in gradient descent.'],
+    'Depth': ['Max Tree Depth', 'Limits how many times a tree can split. Each split partitions the data by a feature threshold. More depth = more complex patterns captured, but also more risk of memorizing noise.'],
+    'Speed': ['Animation Speed', 'Controls how fast the visual transitions play. Doesn\'t affect the algorithm — just the eye candy.'],
+  };
+  const hint = hints[text];
+  if (!hint) return;
+  label.addEventListener('mouseenter', (e) => {
+    eduTitle.textContent = hint[0];
+    eduBody.textContent = hint[1];
+    eduTooltip.classList.add('visible');
+    positionEduTooltip(e);
+  });
+  label.addEventListener('mousemove', positionEduTooltip);
+  label.addEventListener('mouseleave', () => eduTooltip.classList.remove('visible'));
+});
+
+function positionEduTooltip(e) {
+  let x = e.clientX + 14;
+  let y = e.clientY - 10;
+  // Keep on screen
+  if (x + 270 > window.innerWidth) x = e.clientX - 280;
+  if (y < 10) y = 10;
+  // If near bottom HUD, show above
+  if (y + 100 > window.innerHeight - 80) y = e.clientY - 120;
+  eduTooltip.style.left = x + 'px';
+  eduTooltip.style.top = y + 'px';
+}
+
+// ============================================================
+// LEADERBOARD
+// ============================================================
+const LB_KEY = 'xgboost-viz-leaderboard';
+let leaderboard = JSON.parse(localStorage.getItem(LB_KEY) || '[]');
+
+const lbToggle = document.getElementById('lb-toggle');
+const lbPanel = document.getElementById('leaderboard');
+lbToggle.addEventListener('click', () => {
+  const isOpen = lbPanel.classList.contains('visible');
+  lbPanel.classList.toggle('visible');
+  lbToggle.classList.toggle('open');
+  lbToggle.textContent = isOpen ? 'Leaderboard' : 'Close';
+});
+
+const randomNames = ['Speedy Stumps', 'Deep Thinker', 'Leaf Blower', 'Split Decision', 'Gradient Ghost', 'Hessian Hero', 'Residual Rebel', 'Boosted Beast', 'Tree Hugger', 'Loss Chaser', 'Overfit King', 'Smooth Operator', 'Stump Lord', 'Branch Manager', 'Node Ninja', 'Gain Goblin'];
+
+function saveRun(autoOpen) {
+  if (STATE.round === 0) return;
+  // Finalize any pending naming first
+  finalizeName();
+  const trainLoss = STATE.lossHistory[STATE.lossHistory.length - 1];
+  const testLoss = STATE.testLossHistory[STATE.testLossHistory.length - 1];
+  const entry = {
+    name: '',
+    rounds: STATE.round,
+    loss: trainLoss,
+    testLoss: testLoss,
+    ts: Date.now(),
+    naming: true,
+  };
+  leaderboard.push(entry);
+  leaderboard.sort((a, b) => a.testLoss - b.testLoss);
+  if (leaderboard.length > 10) leaderboard = leaderboard.slice(0, 10);
+  if (!lbPanel.classList.contains('visible') && autoOpen) {
+    lbPanel.classList.add('visible');
+    lbToggle.classList.add('open');
+    lbToggle.textContent = 'Close';
+  }
+  renderLeaderboard();
+  const input = document.getElementById('lb-name-input');
+  if (input) input.focus();
+}
+
+function finalizeName() {
+  const entry = leaderboard.find(r => r.naming);
+  if (!entry) return;
+  const input = document.getElementById('lb-name-input');
+  const val = input ? input.value.trim() : '';
+  entry.name = val || randomNames[Math.floor(Math.random() * randomNames.length)];
+  delete entry.naming;
+  localStorage.setItem(LB_KEY, JSON.stringify(leaderboard));
+  renderLeaderboard();
+}
+
+document.getElementById('lb-save').addEventListener('click', (e) => {
+  e.stopPropagation();
+  saveRun(true);
+});
+
+document.getElementById('lb-clear').addEventListener('click', () => {
+  leaderboard = [];
+  localStorage.removeItem(LB_KEY);
+  renderLeaderboard();
+});
+
+function renderLeaderboard() {
+  const empty = document.getElementById('leaderboard-empty');
+  const table = document.getElementById('lb-table');
+  const body = document.getElementById('lb-body');
+
+  if (leaderboard.length === 0) {
+    empty.style.display = 'block';
+    table.style.display = 'none';
+    return;
+  }
+  empty.style.display = 'none';
+  table.style.display = 'table';
+
+  body.innerHTML = leaderboard.map((run, i) => {
+    const medal = i === 0 ? 'gold' : i === 1 ? 'silver' : i === 2 ? 'bronze' : '';
+    const rank = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}`;
+    const overfit = run.testLoss > run.loss * 1.5;
+    const nameCell = run.naming
+      ? `<td><input id="lb-name-input" type="text" placeholder="name this run..." style="background:transparent;border:1px solid var(--cyan);color:var(--cyan);font-family:var(--mono);font-size:0.6rem;padding:2px 6px;border-radius:3px;width:85px;outline:none;box-shadow:0 0 8px rgba(0,255,245,0.2);animation:pulse-border 1.5s ease infinite"></td>`
+      : `<td style="max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${run.name || 'Run'}">${run.name || 'Run'}</td>`;
+    return `<tr class="${medal}" ${run.naming ? 'style="background:rgba(0,255,245,0.05)"' : ''}>
+      <td>${rank}</td>
+      ${nameCell}
+      <td>${run.rounds}</td>
+      <td style="color:var(--text-dim)">${run.loss.toFixed(5)}</td>
+      <td class="loss-cell" style="${overfit ? 'color:#ff4444' : ''}">${(run.testLoss || run.loss).toFixed(5)}</td>
+    </tr>`;
+  }).join('');
+
+  // Bind enter key on the input
+  const input = document.getElementById('lb-name-input');
+  if (input) {
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finalizeName(); }
+    });
+  }
+}
+
+renderLeaderboard();
+
+// Also auto-save when training completes
+const _origShowComplete = showSceneIndicator;
+
+// ============================================================
+// INIT
+// ============================================================
+resetAll();
+animate();
+
+</script>
+</body>
+</html>
